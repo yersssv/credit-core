@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}CreditCore{% endblock %}</title>
+  <link rel="preload" href="/static/fonts/onest-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">CreditCore</a>
+  {% if role == 'client' %}<a href="/client">Мои заявки</a><a href="/client/advisor">Подобрать кредит</a>{% endif %}
+  {% if role == 'analyst' %}<a href="/analyst">Очередь проверки</a>{% endif %}
+  <span class="sp"></span>
+  <a href="/docs" target="_blank">API</a>
+  {% if user %}<span class="tag">{{ 'Предприниматель' if role == 'client' else 'Аналитик' }} · {{ user }}</span><a href="/logout">Выйти</a>{% endif %}
+</header>
+<main>
+{% block content %}{% endblock %}
+<p class="disclaimer">Учебный прототип на синтетических данных. Не является предложением кредита или финансовой консультацией.</p>
+</main>
+<script src="/static/app.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

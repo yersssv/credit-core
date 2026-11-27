@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <div>
+    <span class="pill">Цифровой кредитный конвейер для малого бизнеса</span>
+    <h1>Кредит без <em>угадывания</em></h1>
+    <p class="lead">ИИ-советник считает до заявки, модель и правила принимают решение, а каждый отказ приходит с причинами. Граничные случаи решает человек.</p>
+    <div class="facts">
+      <div><b>PD + правила</b><span>двойная проверка решения</span></div>
+      <div><b>Причины</b><span>к каждому отказу</span></div>
+      <div><b>Журнал</b><span>каждого действия</span></div>
+    </div>
+    <div class="scene" aria-hidden="true">
+      <div class="grid3d"></div>
+      <div class="coin"><i style="--n:0"></i><i style="--n:1"></i><i style="--n:2"></i><i style="--n:3"></i><i style="--n:4"></i><i style="--n:5"></i><i style="--n:6"></i><i style="--n:7"></i><i style="--n:8"></i><i style="--n:9"></i><i style="--n:10"></i><i style="--n:11"></i><i style="--n:12"></i><i style="--n:13"></i><i style="--n:14"></i><i style="--n:15"></i><b class="front">₸</b><b class="back">₸</b></div>
+      <div class="gcard c1"><small>Вероятность дефолта</small><strong>4,2%</strong></div>
+      <div class="gcard c2"><small>Безопасный платёж</small><strong>186 000 ₸</strong></div>
+    </div>
+  </div>
+  <div class="login card signin">
+    <h2>Вход</h2>
+    <form method="post" action="/login">
+      <div class="role">
+        <label><input type="radio" name="role" value="client" checked> <b>Предприниматель</b><br><span class="muted">Подобрать кредит и подать заявку</span></label>
+        <label><input type="radio" name="role" value="analyst"> <b>Аналитик банка</b><br><span class="muted">Очередь ручной проверки</span></label>
+      </div>
+      <label for="name">Имя или e-mail</label>
+      <input id="name" name="name" placeholder="например, aigerim@demo.kz">
+      <label for="password" style="margin-top:12px">Пароль аналитика (нужен вне демо-режима)</label>
+      <input id="password" name="password" type="password" autocomplete="current-password">
+      {% if login_error %}<p class="alert bad">{{ login_error }}</p>{% endif %}
+      <p class="hint">{% if demo_mode %}Демо-режим: вход без пароля предназначен только для локального портфолио-стенда. Не используйте его с реальными данными.{% else %}Вне демо-режима роль аналитика защищена паролем SCP_ANALYST_PASSWORD. Для реального банка требуется SSO.{% endif %}</p>
+      <div class="actions" style="margin-top:16px"><button type="submit">Войти</button></div>
+    </form>
+  </div>
+</section>
+{% endblock %}

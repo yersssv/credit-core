@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Проверка заявки · Smart Credit{% endblock %}
+{% block content %}
+<div id="head"></div>
+<div class="card"><div id="tracker"></div></div>
+<div class="grid g2"><div class="card"><h2>Данные клиента</h2><dl class="kv" id="data"></dl></div>
+  <div class="card"><h2>Оценка модели</h2><div id="score"></div></div></div>
+<div class="card"><h2>Почему модель так решила (вклад признаков)</h2><div id="shap"></div>
+  <p class="hint">Вклад в логарифм шансов дефолта (SHAP, LightGBM). Красное повышает риск, зелёное снижает. Модель с монотонными ограничениями: логика признаков не противоречит здравому смыслу.</p></div>
+<div class="card" id="decisionCard" style="display:none"><h2>Решение аналитика</h2>
+  <div class="grid g3"><div><label>Решение</label><select id="dec"><option value="approve">Одобрить</option><option value="decline">Отказать</option></select></div>
+  <div><label>Сумма, ₸ (не больше запрошенной)</label><input id="amt" type="number"></div>
+  <div><label>Ставка, % годовых</label><input id="rate" type="number" step="0.1"></div></div>
+  <label style="margin-top:12px">Комментарий (виден клиенту и попадает в журнал)</label><textarea id="cmt" rows="3" placeholder="Например: выручка подтверждена договорами аренды и выпиской из другого банка"></textarea>
+  <div class="row" style="margin-top:12px"><button id="go">Сохранить решение</button><span id="msg"></span></div></div>
+<div class="card"><h2>Журнал событий (аудит)</h2><table id="audit"><thead><tr><th>Время</th><th>Кто</th><th>Событие</th></tr></thead><tbody></tbody></table></div>
+{% endblock %}
+{% block scripts %}
+<script>
+const APP_ID = "{{ app_id }}";
+const FLAG = {NO_STATEMENT: 'Нет выписки (сумма выше лимита решения без выписки)', INCOME_MISMATCH: 'Заявленная выручка расходится с выпиской', TAX_ARREARS: 'Налоговая задолженность', HIGH_EXPOSURE: 'Сумма выше лимита автоматического решения', PD_GREY_ZONE: 'Оценка риска в «серой зоне»'};
+let cfg;
+function shap(sc) {
+  const up = sc.reasons.risk_up, down = sc.reasons.risk_down;
+  const max = Math.max(0.01, ...up.map(x => Math.abs(x.impact)), ...down.map(x => Math.abs(x.impact)));
+  const line = (x, good) => `<div style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><span>${esc(x.title)}</span><b>${x.impact > 0 ? '+' : ''}${x.impact.toFixed(2)}</b></div>
+    <div class="bar ${good ? 'good' : ''}"><i style="width:${Math.round(Math.abs(x.impact) / max * 100)}%"></i></div></div>`;
+  return (up.length ? '<h3 style="font-size:14px;margin:0 0 8px">Повышают риск</h3>' + up.map(x => line(x, false)).join('') : '<p class="muted">Существенных факторов риска нет.</p>')
+    + (down.length ? '<h3 style="font-size:14px;margin:14px 0 8px">Снижают риск</h3>' + down.map(x => line(x, true)).join('') : '');
+}
+async function load() {
+  cfg = cfg || await api('/api/config');
+  const a = await api(`/api/applications/${APP_ID}`);
+  document.getElementById('head').innerHTML = `<h1>${esc(a.company)}</h1><p class="lead">${badge(a.status, a.status_label)} <span class="muted">· заявка № ${esc(a.id)} · <a href="/analyst">к очереди</a></span></p>`;
+  document.getElementById('tracker').innerHTML = tracker(a.progress);
+  const p = a.payload, s = a.statement;
+  document.getElementById('data').innerHTML = [['БИН/ИИН', p.bin_iin], ['Форма', p.legal_form], ['Отрасль', cfg.sectors[p.sector]], ['Стаж', p.months_in_business + ' мес.'],
+    ['Возраст рук.', p.owner_age], ['Цель', cfg.purposes[p.purpose]], ['Сумма / срок', fmtMoney(p.requested_amount) + ' / ' + p.term_months + ' мес.'],
+    ['Выручка (заявл.)', fmtMoney(p.avg_monthly_revenue)], ['Расходы', fmtMoney(p.avg_monthly_expenses)], ['Действующие платежи', fmtMoney(p.existing_monthly_debt_payments)],
+    ['Залог', p.has_collateral ? fmtMoney(p.collateral_value) : 'нет'],
+    ['Выписка', s ? `${s.months_covered} мес., поступления ${fmtMoney(s.avg_monthly_inflow)}, разброс ${fmtPct(s.revenue_cv)}` : 'нет']]
+    .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v ?? '—')}</dd>`).join('');
+  const sc = a.scoring;
+  if (sc) {
+    const d = cfg.decision, cap = sc.capacity || {};
+    document.getElementById('score').innerHTML = `<div class="big">${fmtPct(sc.pd, 1)} <span class="muted" style="font-size:14px">вероятность дефолта (PD)</span></div>
+      <p class="muted">Автоодобрение ≤ ${fmtPct(d.approve_pd_max, 0)}, автоотказ ≥ ${fmtPct(d.decline_pd_min, 0)}. Модель ${esc(sc.model_version)}, политика ${esc(sc.policy_version)}.</p>
+      ${(sc.flags || []).map(f => alertBox('warn', esc(FLAG[f] || f))).join('')}
+      <dl class="kv"><dt>Ставка по PD</dt><dd>${fmtPct(cap.rate, 1)}</dd><dt>Платёж</dt><dd>${fmtMoney(cap.payment_monthly)}</dd>
+      <dt>DSCR при −20% выручки</dt><dd>${cap.dscr_stressed ?? '—'}</dd><dt>Безопасная сумма</dt><dd>${fmtMoney(cap.safe_amount)}</dd>
+      <dt>Бюро</dt><dd>рейтинг ${esc(a.enrichment?.bureau?.score)}, просрочек: ${esc(a.enrichment?.bureau?.delinquencies_12m)}</dd></dl>
+      <details><summary class="muted">Трасса правил</summary><pre class="wrap muted">${esc((sc.rule_trace || []).join('\n'))}</pre></details>`;
+    document.getElementById('shap').innerHTML = shap(sc);
+  } else {
+    document.getElementById('score').innerHTML = '<p class="muted">Оценка ещё не выполнена.</p>';
+    document.getElementById('shap').innerHTML = '<p class="muted">Нет данных.</p>';
+  }
+  const dc = document.getElementById('decisionCard');
+  dc.style.display = a.status === 'MANUAL_REVIEW' ? 'block' : 'none';
+  if (a.status === 'MANUAL_REVIEW' && !document.getElementById('amt').value) {
+    const sug = a.offer_suggestion;
+    document.getElementById('amt').value = Math.round(sug ? sug.amount : p.requested_amount);
+    document.getElementById('rate').value = sug ? (sug.annual_rate * 100).toFixed(1) : '';
+  }
+  document.querySelector('#audit tbody').innerHTML = a.audit.map(e => `<tr><td>${fmtDate(e.ts)}</td><td>${esc(e.actor)}</td><td>${esc(e.message)}</td></tr>`).join('');
+}
+document.getElementById('go').onclick = async () => {
+  const msg = document.getElementById('msg');
+  const body = {decision: document.getElementById('dec').value, comment: document.getElementById('cmt').value};
+  if (body.decision === 'approve') { body.amount = Number(document.getElementById('amt').value) || null; const r = Number(document.getElementById('rate').value); body.rate = r ? r / 100 : null; }
+  try { await api(`/api/applications/${APP_ID}/review`, {method: 'POST', body}); document.getElementById('cmt').value = ''; await load(); }
+  catch (e) { toast(msg, 'bad', e.message); }
+};
+load();
+</script>
+{% endblock %}

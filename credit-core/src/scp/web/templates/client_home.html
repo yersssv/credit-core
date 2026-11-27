@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Мои заявки</h1>
+<p class="lead">Следите за статусом каждой заявки в реальном времени.</p>
+<div class="row" style="margin-bottom:16px"><a class="btn" href="/client/assistant">Открыть ИИ-помощника</a> <a class="btn secondary" href="/client/advisor">Финансовый калькулятор</a></div>
+<div class="card"><table id="t"><thead><tr><th>Бизнес</th><th>Сумма</th><th>Срок</th><th>Статус</th><th>Обновлено</th></tr></thead><tbody></tbody></table>
+<p id="empty" class="muted" style="display:none">Заявок пока нет. Начните с подбора кредита.</p></div>
+{% endblock %}
+{% block scripts %}
+<script>
+(async () => {
+  const items = await api('/api/applications');
+  const tb = document.querySelector('#t tbody');
+  if (!items.length) document.getElementById('empty').style.display = 'block';
+  tb.innerHTML = items.map(a => `<tr class="click" onclick="location='/client/applications/${a.id}'">
+    <td>${esc(a.company)}</td><td>${fmtMoney(a.amount)}</td><td>${a.term_months ? a.term_months + ' мес.' : '—'}</td>
+    <td>${badge(a.status, a.status_label)}</td><td>${fmtDate(a.updated_at)}</td></tr>`).join('');
+})();
+</script>
+{% endblock %}

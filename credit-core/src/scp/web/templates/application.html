@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block title %}Заявка · Smart Credit{% endblock %}
+{% block content %}
+<div id="head"></div>
+<div class="card"><div id="tracker"></div><p id="hint" class="muted" style="margin:6px 0 0"></p></div>
+<div id="issues"></div>
+<div id="offer"></div>
+<div id="decline"></div>
+<div id="formWrap"></div>
+<div class="card" id="summaryWrap" style="display:none"><h2>Данные заявки</h2><dl class="kv" id="summary"></dl></div>
+<div class="card"><h2>История обработки</h2><div id="timeline"></div></div>
+{% endblock %}
+{% block scripts %}
+<script>
+const APP_ID = "{{ app_id }}";
+const EDITABLE = ['DRAFT', 'INFO_REQUIRED'];
+const ACTIVE = ['SUBMITTED', 'VALIDATION', 'ENRICHMENT', 'SCORING', 'ACCEPTED'];
+let cfg = null, builtFor = null, timer = null;
+
+const FIELDS = [
+  ['company_name', 'Название бизнеса', 'text'], ['bin_iin', 'БИН/ИИН (12 цифр)', 'text'],
+  ['legal_form', 'Форма', 'select', {IP: 'ИП', TOO: 'ТОО'}], ['sector', 'Отрасль', 'sector'],
+  ['tax_regime', 'Налоговый режим', 'select', {simplified: 'Упрощённая декларация', general: 'Общеустановленный'}],
+  ['owner_age', 'Возраст руководителя', 'number'], ['months_in_business', 'Стаж бизнеса, мес.', 'number'],
+  ['avg_monthly_revenue', 'Средняя выручка в месяц, ₸', 'number'], ['avg_monthly_expenses', 'Средние расходы в месяц, ₸', 'number'],
+  ['existing_monthly_debt_payments', 'Платежи по действующим долгам, ₸/мес', 'number'],
+  ['purpose', 'Цель кредита', 'purpose'], ['requested_amount', 'Сумма, ₸', 'number'], ['term_months', 'Срок, мес.', 'number'],
+  ['collateral_value', 'Оценка залога, ₸ (если есть)', 'number'],
+];
+
+function fieldHtml([key, label, type, opts], payload, issues) {
+  const v = payload[key] ?? '';
+  const bad = issues.find(i => i.field === key);
+  let input;
+  if (type === 'select' || type === 'sector' || type === 'purpose') {
+    const o = type === 'sector' ? cfg.sectors : type === 'purpose' ? cfg.purposes : opts;
+    input = `<select name="${key}"><option value="">— выберите —</option>${Object.entries(o).map(([k, t]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+  } else {
+    input = `<input name="${key}" type="${type}" value="${esc(v)}">`;
+  }
+  return `<div><label>${esc(label)}</label>${input}${bad ? `<div class="hint" style="color:var(--bad)">${esc(bad.message)}</div>` : ''}</div>`;
+}
+
+function buildForm(app) {
+  const p = app.payload, iss = app.issues || [];
+  const stmt = app.statement;
+  document.getElementById('formWrap').innerHTML = `<div class="card"><h2>Данные для заявки</h2>
+    <div class="grid g2">${FIELDS.map(f => fieldHtml(f, p, iss)).join('')}</div>
+    <label class="check" style="margin-top:12px"><input type="checkbox" name="has_collateral" ${p.has_collateral ? 'checked' : ''}> Есть залог</label>
+    <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+    <h2>Выписка по счёту <span class="badge ${stmt ? 'ok' : ''}">${stmt ? 'загружена' : 'рекомендуется'}</span></h2>
+    <p class="muted" style="margin-top:0">Выписка за 3–12 месяцев (CSV: date, amount) позволяет оценить кредит по реальным поступлениям: решение точнее и чаще автоматическое.
+      Примеры: <a href="/static/samples/healthy.csv">стабильный бизнес</a>, <a href="/static/samples/volatile.csv">нестабильная выручка</a>.</p>
+    <div class="row"><input type="file" id="stmt" accept=".csv" style="max-width:320px"><button class="secondary" id="upload" type="button">Загрузить выписку</button></div>
+    ${stmt ? `<p class="hint">Месяцев: ${stmt.months_covered} · средние поступления: ${fmtMoney(stmt.avg_monthly_inflow)} · разброс по месяцам: ${fmtPct(stmt.revenue_cv)}</p>` : ''}
+    <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+    <label class="check"><input type="checkbox" name="consent_data_processing" ${p.consent_data_processing ? 'checked' : ''}> Согласен на обработку персональных данных</label>
+    <label class="check" style="margin-top:6px"><input type="checkbox" name="consent_bureau" ${p.consent_bureau ? 'checked' : ''}> Согласен на запрос в кредитное бюро и налоговые органы</label>
+    <div class="row" style="margin-top:16px"><button id="save" class="secondary" type="button">Сохранить черновик</button><button id="send" type="button">Отправить заявку</button>
+      <button id="withdraw" class="secondary" type="button">Отозвать</button></div><div id="msg"></div></div>`;
+  builtFor = app.status + ':' + (app.issues || []).length;
+  document.getElementById('save').onclick = () => save(false);
+  document.getElementById('send').onclick = () => save(true);
+  document.getElementById('withdraw').onclick = withdraw;
+  document.getElementById('upload').onclick = upload;
+}
+
+function collect() {
+  const wrap = document.getElementById('formWrap'), out = {};
+  wrap.querySelectorAll('input[name],select[name]').forEach(el => {
+    if (el.type === 'checkbox') out[el.name] = el.checked;
+    else if (el.value !== '') out[el.name] = el.value;
+  });
+  ['owner_age', 'months_in_business', 'avg_monthly_revenue', 'avg_monthly_expenses', 'existing_monthly_debt_payments',
+   'requested_amount', 'term_months', 'collateral_value'].forEach(k => { if (out[k] !== undefined) out[k] = Number(out[k]); });
+  return out;
+}
+
+async function save(andSubmit) {
+  const msg = document.getElementById('msg');
+  try {
+    await api(`/api/applications/${APP_ID}`, {method: 'PUT', body: {payload: collect()}});
+    if (andSubmit) { await api(`/api/applications/${APP_ID}/submit`, {method: 'POST'}); builtFor = null; }
+    else toast(msg, 'ok', 'Черновик сохранён');
+    if (andSubmit) load();
+  } catch (e) { toast(msg, 'bad', e.message); }
+}
+async function upload() {
+  const f = document.getElementById('stmt').files[0], msg = document.getElementById('msg');
+  if (!f) return toast(msg, 'warn', 'Выберите CSV-файл');
+  const fd = new FormData(); fd.append('file', f);
+  try { await api(`/api/applications/${APP_ID}/statement`, {method: 'POST', body: fd}); builtFor = null; await save(false); load(); }
+  catch (e) { toast(msg, 'bad', e.message); }
+}
+async function withdraw() { if (confirm('Отозвать заявку?')) { await api(`/api/applications/${APP_ID}/withdraw`, {method: 'POST'}); load(); } }
+async function act(path) { try { await api(`/api/applications/${APP_ID}/${path}`, {method: 'POST'}); load(); } catch (e) { alert(e.message); } }
+
+function render(app) {
+  document.getElementById('head').innerHTML = `<h1>${esc(app.company)}</h1><p class="lead">${badge(app.status, app.status_label)}
+    <span class="muted">· ждём: ${esc(app.waiting_on)} · заявка № ${esc(app.id)}</span></p>`;
+  document.getElementById('tracker').innerHTML = tracker(app.progress);
+  document.getElementById('hint').textContent = app.status_hint;
+  document.getElementById('timeline').innerHTML = timeline(app.timeline);
+  document.getElementById('issues').innerHTML = app.issues.length ? alertBox('warn',
+    '<b>Нужно уточнить:</b><ul style="margin:6px 0 0">' + app.issues.map(i => `<li>${esc(i.label)}: ${esc(i.message)}</li>`).join('') + '</ul>') : '';
+
+  const o = app.offer;
+  document.getElementById('offer').innerHTML = o ? `<div class="card"><h2>Ваше предложение ${o.reduced ? '<span class="badge warn">сумма скорректирована</span>' : ''}</h2>
+    <div class="grid g3"><div><div class="muted">Сумма</div><div class="big">${fmtMoney(o.amount)}</div></div>
+    <div><div class="muted">Платёж в месяц</div><div class="big">${fmtMoney(o.payment_monthly)}</div></div>
+    <div><div class="muted">Ставка (номинальная)</div><div class="big">${fmtPct(o.annual_rate, 1)}</div></div></div>
+    <p class="muted">Срок ${o.term_months} мес. · переплата ${fmtMoney(o.total_overpayment)} · действует до ${esc(o.valid_until || '—')}${o.reduced ? ` · вы запрашивали ${fmtMoney(o.requested_amount)}: при такой сумме платёж был бы слишком рискованным` : ''}</p>
+    ${app.status === 'OFFER_READY' ? '<div class="row"><button id="accept">Принять предложение</button></div>' : ''}</div>` : '';
+  const acc = document.getElementById('accept'); if (acc) acc.onclick = () => act('accept');
+
+  document.getElementById('decline').innerHTML = app.status === 'DECLINED' ? `<div class="card"><h2>Почему отказ и что можно улучшить</h2>
+    ${app.decline_reasons.map(r => `<div class="alert bad"><b>${esc(r.title)}</b>${r.advice ? `<br><span class="muted">${esc(r.advice)}</span>` : ''}</div>`).join('')}
+    <p class="muted">Решение принято автоматически. Вы вправе запросить пересмотр специалистом банка.</p>
+    ${app.can_request_review ? '<button id="rr">Запросить пересмотр человеком</button>' : '<p class="hint">Пересмотр по этой заявке уже запрашивался.</p>'}</div>` : '';
+  const rr = document.getElementById('rr'); if (rr) rr.onclick = () => act('request-review');
+
+  const editable = EDITABLE.includes(app.status);
+  const key = app.status + ':' + (app.issues || []).length;
+  if (editable && builtFor !== key) buildForm(app);
+  if (!editable) { document.getElementById('formWrap').innerHTML = ''; builtFor = null; }
+  const sw = document.getElementById('summaryWrap');
+  sw.style.display = editable ? 'none' : 'block';
+  if (!editable) {
+    const p = app.payload;
+    document.getElementById('summary').innerHTML = [['Сумма', fmtMoney(p.requested_amount)], ['Срок', p.term_months + ' мес.'],
+      ['Цель', cfg.purposes[p.purpose] || '—'], ['Отрасль', cfg.sectors[p.sector] || '—'], ['БИН/ИИН', p.bin_iin],
+      ['Выручка / мес.', fmtMoney(p.avg_monthly_revenue)], ['Выписка', app.has_statement ? 'загружена' : 'не загружена']]
+      .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+  }
+}
+
+async function load() {
+  clearTimeout(timer);
+  try {
+    if (!cfg) cfg = await api('/api/config');
+    const app = await api(`/api/applications/${APP_ID}`);
+    render(app);
+    if (ACTIVE.includes(app.status)) timer = setTimeout(load, 1000);
+    else if (app.status === 'MANUAL_REVIEW') timer = setTimeout(load, 4000);
+  } catch (e) { document.getElementById('head').innerHTML = alertBox('bad', esc(e.message)); }
+}
+load();
+</script>
+{% endblock %}

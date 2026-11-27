@@ -1,0 +1,53 @@
+# Illustrative credit policy. All values are DEMO assumptions, not any bank's real policy.
+version: "2026.11-demo"
+
+eligibility:
+  min_months_in_business: 6
+  min_owner_age: 21
+  max_owner_age: 65
+  min_amount: 100000
+  max_amount: 100000000
+  min_term_months: 3
+  max_term_months: 60
+
+knockout:                       
+  max_delinquencies_12m: 2      
+  min_bureau_score: 500
+
+decision:
+  approve_pd_max: 0.04          
+  decline_pd_min: 0.15          
+  auto_limit_amount: 20000000   
+  no_statement_auto_limit: 3000000  
+  min_dscr_auto: 1.25           
+  consistency_tolerance: 0.30   
+  min_counter_offer_amount: 100000
+
+capacity:
+  stress_revenue_drop: 0.20     # if revenue falls by 20%
+  variable_cost_share: 0.60     
+  target_dscr: 1.30
+
+pricing:
+  max_annual_rate: 0.46         
+  grid:                         
+    - { pd_max: 0.03, rate: 0.22 }
+    - { pd_max: 0.06, rate: 0.26 }
+    - { pd_max: 0.12, rate: 0.31 }
+    - { pd_max: 1.00, rate: 0.36 }
+
+offer:
+  valid_days: 7
+
+assumptions:
+  advisor_default_rate: 0.26    
+
+sector_risk:                    
+  it: 0
+  services: 0
+  agri: 1
+  production: 1
+  retail: 1
+  transport: 1
+  food: 2
+  construction: 2

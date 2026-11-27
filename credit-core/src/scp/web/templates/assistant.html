@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}ИИ-помощник · Smart Credit{% endblock %}
+{% block content %}
+<h1>ИИ-помощник предпринимателя</h1>
+<p class="lead">Опишите задачу обычными словами. Помощник соберёт финансовый профиль, вызовет расчётные инструменты и поможет подготовить заявку. Решения о кредите принимает только банк.</p>
+<div class="grid g2">
+  <section class="card">
+    <div class="row"><h2 style="margin:0">Диалог</h2><span class="badge ok">Контекст сохраняется</span></div>
+    <div id="chat" class="chat-log" aria-live="polite"><div class="chat-msg assistant"><b>Помощник</b><p>Здравствуйте! Например, напишите: «Нужно 15 млн ₸ на оборудование на 36 месяцев. Выручка 8 млн в месяц, расходы 5 млн, бизнес работает 4 года».</p></div></div>
+    <form id="chat-form">
+      <label for="message">Ваше сообщение</label>
+      <textarea id="message" rows="3" maxlength="4000" placeholder="Опишите потребность или ответьте на вопрос помощника…" required></textarea>
+      <div class="row" style="margin-top:10px"><button type="submit" id="send">Отправить</button><span id="chat-error" class="muted"></span></div>
+    </form>
+  </section>
+  <aside>
+    <div class="card"><h2>Финансовый профиль</h2><div id="profile" class="muted">Пока не заполнен. Помощник будет собирать сведения по ходу диалога.</div></div>
+    <div class="card" id="advice-card"><h2>Результат анализа</h2><p class="muted">После сбора исходных данных помощник рассчитает платёж, запас прочности и подходящие продукты.</p></div>
+  </aside>
+</div>
+<section class="card" id="draft-card" style="display:none">
+  <h2>Подготовить черновик заявки</h2>
+  <p class="hint">Черновик создаётся только после нажатия кнопки и отдельного согласия. БИН/ИИН и сведения о компании не заполняются автоматически.</p>
+  <form id="draft-form">
+    <div class="grid g3">
+      <div><label>Название бизнеса</label><input name="company_name" required minlength="2"></div>
+      <div><label>БИН/ИИН (12 цифр)</label><input name="bin_iin" inputmode="numeric" pattern="[0-9]{12}" required></div>
+      <div><label>Форма</label><select name="legal_form"><option value="IP">ИП</option><option value="TOO">ТОО</option></select></div>
+      <div><label>Отрасль</label><select name="sector"><option value="retail">Розница</option><option value="services">Услуги</option><option value="food">Общепит</option><option value="production">Производство</option><option value="agri">Сельское хозяйство</option><option value="transport">Транспорт</option><option value="it">IT</option><option value="construction">Строительство</option></select></div>
+      <div><label>Налоговый режим</label><select name="tax_regime"><option value="simplified">Упрощённый</option><option value="general">Общий</option></select></div>
+      <div><label>Возраст руководителя</label><input name="owner_age" type="number" min="18" max="100" required></div>
+    </div>
+    <p><label class="check"><input type="checkbox" name="consent_data_processing" required> Согласен на обработку данных для создания заявки</label></p>
+    <p><label class="check"><input type="checkbox" name="consent_bureau" required> Согласен на запрос в кредитное бюро</label></p>
+    <button type="submit">Подтвердить и создать черновик</button><span id="draft-error" class="muted"></span>
+  </form>
+</section>
+{% endblock %}
+{% block scripts %}
+<style>
+.chat-log{height:390px;overflow:auto;border:1px solid var(--line,#ddd);border-radius:12px;padding:12px;margin:14px 0;background:var(--surface,#fafafa)}
+.chat-msg{max-width:94%;padding:10px 12px;border-radius:12px;margin:8px 0;white-space:pre-wrap}
+.chat-msg p{margin:6px 0 0}.chat-msg.assistant{background:var(--surface-2,#eee)}.chat-msg.user{background:var(--accent-soft,#e8efff);margin-left:auto}
+.chat-msg b{font-size:12px}.chat-log p{line-height:1.5}.profile-row{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--line,#ddd)}
+</style>
+<script>
+const chat = document.getElementById('chat');
+let lastAdvice = null;
+function addMessage(role, content) {
+  const el = document.createElement('div');
+  el.className = 'chat-msg ' + role;
+  el.innerHTML = `<b>${role === 'user' ? 'Вы' : 'Помощник'}</b><p>${esc(content).replace(/\n/g,'<br>')}</p>`;
+  chat.appendChild(el); chat.scrollTop = chat.scrollHeight;
+}
+function showProfile(p) {
+  const labels = {purpose:'Цель',requested_amount:'Сумма',term_months:'Срок',avg_monthly_revenue:'Выручка/мес',avg_monthly_expenses:'Расходы/мес',existing_monthly_debt_payments:'Платежи по долгам',months_in_business:'Стаж бизнеса'};
+  const purpose = {inventory:'Закупка товара',equipment:'Оборудование / развитие',working_capital:'Оборотные средства',marketing:'Маркетинг',refinance:'Рефинансирование'};
+  const money = k => new Intl.NumberFormat('ru-RU').format(Math.round(k)) + ' ₸';
+  const rows = Object.entries(labels).filter(([k])=>p[k]!==undefined).map(([k,l])=>`<div class="profile-row"><span>${l}</span><b>${k==='purpose'?purpose[p[k]]:(['requested_amount','avg_monthly_revenue','avg_monthly_expenses','existing_monthly_debt_payments'].includes(k)?money(p[k]):p[k] + (k==='term_months'?' мес.':k==='months_in_business'?' мес.':''))}</b></div>`);
+  document.getElementById('profile').innerHTML = rows.length ? rows.join('') : 'Пока не заполнен.';
+}
+function showAdvice(a) {
+  if (!a) return;
+  lastAdvice = a;
+  const label = {green:'Посильно по текущей модели',yellow:'Есть ограничения',red:'Высокая нагрузка'};
+  document.getElementById('advice-card').innerHTML = `<h2>Результат анализа</h2><p><span class="badge ${a.level==='green'?'ok':a.level==='yellow'?'warn':'bad'}">${label[a.level]}</span></p>
+  <div class="grid g2"><div><small>Платёж в месяц</small><div class="big">${fmtMoney(a.payment_monthly)}</div></div><div><small>Безопасная сумма</small><div class="big">${fmtMoney(a.safe_amount)}</div></div><div><small>DSCR в стрессе</small><div class="big">${a.dscr_stressed===null?'—':a.dscr_stressed.toFixed(2)}</div></div><div><small>Окупаемость</small><div class="big">${a.payback_months?Math.round(a.payback_months)+' мес.':'—'}</div></div></div>
+  <p class="hint">${esc(a.explanation || '')}</p><h3>Подбор продуктов</h3>${a.products.filter(x=>x.eligible).map(x=>`<p><b>${esc(x.name)}</b> · ${fmtPct(x.indicative_rate_min)}–${fmtPct(x.indicative_rate_max)} ${x.recommended?'· рекомендуемый вариант':''}</p>`).join('') || '<p class="muted">Подходящих продуктов нет.</p>'}
+  <p class="hint">Это предварительный расчёт на демонстрационных условиях, а не решение банка.</p>`;
+  document.getElementById('draft-card').style.display = 'block';
+}
+async function loadSession() {
+  try {
+    const s = await api('/api/assistant/session');
+    if (s.messages?.length) {
+      chat.innerHTML = '';
+      s.messages.forEach(m=>addMessage(m.role==='user'?'user':'assistant',m.content));
+    }
+    showProfile(s.profile || {});
+    showAdvice(s.last_advice);
+  } catch(e) {}
+}
+document.getElementById('chat-form').onsubmit = async e => {
+  e.preventDefault();
+  const input=document.getElementById('message'), send=document.getElementById('send'), err=document.getElementById('chat-error');
+  const message=input.value.trim(); if(!message)return;
+  addMessage('user',message); input.value=''; send.disabled=true; err.textContent='';
+  try {
+    const r=await api('/api/assistant/chat',{method:'POST',body:{message}});
+    addMessage('assistant',r.reply); showProfile(r.profile); showAdvice(r.advice);
+  } catch(ex){err.textContent=ex.message;}
+  finally{send.disabled=false;input.focus();}
+};
+document.getElementById('draft-form').onsubmit = async e => {
+  e.preventDefault();
+  const f=e.currentTarget, err=document.getElementById('draft-error');
+  const d=Object.fromEntries(new FormData(f).entries());
+  d.owner_age=Number(d.owner_age); d.confirmed=true;
+  d.consent_data_processing=f.elements.consent_data_processing.checked;
+  d.consent_bureau=f.elements.consent_bureau.checked;
+  try {
+    const a=await api('/api/assistant/create-draft',{method:'POST',body:d});
+    location='/client/applications/'+a.id;
+  } catch(ex){err.textContent=ex.message;}
+};
+loadSession();
+</script>
+{% endblock %}

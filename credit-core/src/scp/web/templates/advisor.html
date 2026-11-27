@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}ИИ-советник · Smart Credit{% endblock %}
+{% block content %}
+<h1>ИИ-советник: подберём кредит до заявки</h1>
+<p class="lead">Расскажите о цели и текущих финансах: посчитаем платёж, запас прочности при падении выручки и подходящие продукты. Анкета и документы пока не нужны.</p>
+<form id="f" class="card">
+  <div class="grid g3">
+    <div><label>Цель кредита</label><select name="purpose" id="purpose"></select></div>
+    <div><label>Сумма, ₸</label><input name="requested_amount" type="number" min="100000" step="50000" value="5000000" required></div>
+    <div><label>Срок, мес.</label><input name="term_months" type="number" min="3" max="60" value="24" required></div>
+    <div><label>Средняя выручка в месяц, ₸</label><input name="avg_monthly_revenue" type="number" min="1" value="3000000" required></div>
+    <div><label>Средние расходы в месяц, ₸</label><input name="avg_monthly_expenses" type="number" min="0" value="2100000" required><div class="hint">Без платежей по кредитам</div></div>
+    <div><label>Платежи по действующим долгам, ₸/мес</label><input name="existing_monthly_debt_payments" type="number" min="0" value="100000"></div>
+    <div><label>Стаж бизнеса, мес.</label><input name="months_in_business" type="number" min="0" value="30" required></div>
+    <div><label>Ожидаемая доп. прибыль от проекта, ₸/мес</label><input name="expected_extra_monthly_profit" type="number" min="0" value="300000"><div class="hint">По желанию. Банк этот прогноз не учитывает</div></div>
+    <div><label class="check" style="margin-top:22px"><input type="checkbox" name="has_collateral" id="hc"> Есть залог</label>
+      <input name="collateral_value" id="cv" type="number" min="0" placeholder="Оценка залога, ₸" style="display:none;margin-top:6px"></div>
+  </div>
+  <div class="row" style="margin-top:16px"><button type="submit">Посчитать</button><span id="err" class="muted"></span></div>
+</form>
+<div id="result"></div>
+{% endblock %}
+{% block scripts %}
+<script>
+const f = document.getElementById('f');
+const hc = document.getElementById('hc'), cv = document.getElementById('cv');
+hc.onchange = () => cv.style.display = hc.checked ? 'block' : 'none';
+let lastReq = null;
+
+(async () => {
+  const cfg = await api('/api/config');
+  document.getElementById('purpose').innerHTML = Object.entries(cfg.purposes).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+})();
+
+function readForm() {
+  const d = new FormData(f), o = {};
+  for (const [k, v] of d.entries()) o[k] = ['purpose'].includes(k) ? v : (v === '' ? 0 : Number(v));
+  o.has_collateral = hc.checked;
+  if (!hc.checked) o.collateral_value = 0;
+  return o;
+}
+
+f.onsubmit = async e => {
+  e.preventDefault();
+  const err = document.getElementById('err'); err.textContent = '';
+  try {
+    lastReq = readForm();
+    render(await api('/api/advisor', {method: 'POST', body: lastReq}));
+  } catch (ex) { err.textContent = ex.message; }
+};
+
+const LEVEL = {green: ['ok', 'Посильно'], yellow: ['warn', 'С оговорками'], red: ['bad', 'Рискованно']};
+function render(r) {
+  const [tone, label] = LEVEL[r.level];
+  const prods = r.products.map(p => `<div class="prod ${p.recommended ? 'rec' : ''} ${p.eligible ? '' : 'off'}">
+    <div><b>${esc(p.name)}</b> ${p.recommended ? '<span class="badge ok">лучший вариант</span>' : ''}
+      <div class="muted">Ставка (ориентир): ${fmtPct(p.indicative_rate_min)}–${fmtPct(p.indicative_rate_max, p.indicative_rate_max < 0.15 ? 1 : 0)} · рассмотрение: ${esc(p.speed)}</div>
+      ${p.eligible ? `<div class="muted">Платёж ≈ ${fmtMoney(p.payment_monthly)}/мес${p.affordable ? '' : ' · запас по платежам ниже комфортного'}</div>`
+                   : `<div class="muted">${p.not_eligible_reasons.map(esc).join('; ')}</div>`}</div>
+    ${p.eligible ? `<button data-id="${p.id}" class="pick">Оформить заявку</button>` : ''}</div>`).join('');
+  document.getElementById('result').innerHTML = `
+    <div class="card"><div class="row"><h2 style="margin:0">Результат</h2><span class="badge ${tone}">${label}</span></div>
+      <div class="grid g3" style="margin:14px 0">
+        <div><div class="muted">Платёж в месяц</div><div class="big">${fmtMoney(r.payment_monthly)}</div></div>
+        <div><div class="muted">Безопасная сумма</div><div class="big">${fmtMoney(r.safe_amount)}</div></div>
+        <div><div class="muted">Окупаемость</div><div class="big">${r.payback_months ? Math.round(r.payback_months) + ' мес.' : '—'}</div></div>
+      </div>
+      <pre class="wrap">${esc(r.explanation)}</pre>
+      <p class="hint">Расчёт при ставке ${fmtPct(r.assumed_rate)} годовых. Все цифры считает код; ИИ-модель, если подключена, только объясняет их.</p></div>
+    <div class="card"><h2>Подходящие продукты</h2>${prods}
+      <p class="hint">Продукты в демо иллюстративные: каталог и условия задаются в config/products.yaml.</p></div>`;
+  document.querySelectorAll('.pick').forEach(b => b.onclick = async () => {
+    const payload = {...lastReq, product_id: b.dataset.id};
+    const app = await api('/api/applications', {method: 'POST', body: {payload}});
+    location = '/client/applications/' + app.id;
+  });
+  document.getElementById('result').scrollIntoView({behavior: 'smooth'});
+}
+</script>
+{% endblock %}

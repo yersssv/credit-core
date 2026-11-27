@@ -1,0 +1,14 @@
+services:
+  app:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      SCP_SECRET_KEY: "change-me-in-real-deployments"
+      SCP_STEP_DELAY: "1.0"            # seconds per automated stage, so the status tracker is visible in demos
+      # SCP_WEBHOOK_URL: "http://host.docker.internal:9000/hook"
+      # SCP_WEBHOOK_SECRET: "shared-secret"
+      # ANTHROPIC_API_KEY: ""          # optional: LLM explains advisor results (numbers stay grounded)
+    volumes:
+      - scp-data:/app/data
+volumes:
+  scp-data:

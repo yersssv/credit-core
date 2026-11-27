@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Очередь проверки</h1>
+<p class="lead">Заявки, которые конвейер не решил автоматически или клиент попросил пересмотреть. Для каждой видны причины модели.</p>
+<div class="card"><h2>Ждут решения аналитика</h2><table id="q"><thead><tr><th>Бизнес</th><th>Сумма</th><th>Риск (PD)</th><th>Почему здесь</th><th>Обновлено</th></tr></thead><tbody></tbody></table>
+<p id="qe" class="muted" style="display:none">Очередь пуста.</p></div>
+<div class="card"><h2>Все заявки</h2><table id="all"><thead><tr><th>Бизнес</th><th>Сумма</th><th>Статус</th><th>Риск (PD)</th><th>Обновлено</th></tr></thead><tbody></tbody></table></div>
+{% endblock %}
+{% block scripts %}
+<script>
+const FLAG = {NO_STATEMENT: 'нет выписки', INCOME_MISMATCH: 'расхождение выручки', TAX_ARREARS: 'налоговая задолженность', HIGH_EXPOSURE: 'крупная сумма', PD_GREY_ZONE: '«серая зона» риска'};
+const row = (a, cols) => `<tr class="click" onclick="location='/analyst/applications/${a.id}'">${cols.map(c => `<td>${c}</td>`).join('')}</tr>`;
+const pdTxt = a => a.pd === null || a.pd === undefined ? '—' : fmtPct(a.pd, 1);
+(async () => {
+  const [q, all] = await Promise.all([api('/api/analyst/queue'), api('/api/applications')]);
+  document.getElementById('qe').style.display = q.length ? 'none' : 'block';
+  document.querySelector('#q tbody').innerHTML = q.map(a => row(a, [esc(a.company), fmtMoney(a.amount), pdTxt(a),
+    (a.flags.map(f => FLAG[f] || f).join(', ') || 'запрос клиента на пересмотр'), fmtDate(a.updated_at)])).join('');
+  document.querySelector('#all tbody').innerHTML = all.map(a => row(a, [esc(a.company), fmtMoney(a.amount), badge(a.status, a.status_label), pdTxt(a), fmtDate(a.updated_at)])).join('');
+})();
+</script>
+{% endblock %}
